@@ -1,65 +1,60 @@
-import { effect, signal } from "@preact/signals-core";
-
-type StateNode<State, Event extends string> = {
-  on?: Record<Event, State>;
+type StateNode = {
+  on?: Record<string, string>;
   final?: boolean;
 };
 
-type MachineDefinition<State extends string, Event extends string> = {
-  initialState: State;
-  states: Record<State, StateNode<State, Event>>;
+export type MachineDefinition = {
+  initialState: string;
+  states: Record<string, StateNode>;
 };
 
-type StateMachine<State extends string, Event extends string> = {
-  definition: MachineDefinition<State, Event>;
-  state: State;
-};
-
-type MachineListener<State> = (state: State) => void;
-
-export function createMachine<State extends string, Event extends string>(
-  definition: MachineDefinition<State, Event>,
-): StateMachine<State, Event> {
-  const state = signal<State>(definition.initialState);
+export function createActor(machine: MachineDefinition) {
+  const listeners: Set<(state: string) => void> = new Set();
+  let state = machine.initialState;
 
   return {
-    definition,
+    get done() {
+      const currNode = machine.states[state];
 
-    get state() {
-      return state.value;
+      return currNode.final;
     },
 
-    set state(nextState: State) {
-      state.value = nextState;
-    },
-  };
-}
-
-export function createActor<State extends string, Event extends string>(
-  machine: StateMachine<State, Event>,
-) {
-  const listeners: Map<MachineListener<State>, () => void> = new Map();
-
-  return {
-    send(event: Event) {
-      const currNode = machine.definition.states[machine.state];
+    send(event: string) {
+      const currNode = machine.states[state];
       const nextState = currNode.on?.[event];
 
+      if (currNode.final) {
+        return;
+      }
+
       if (nextState) {
-        machine.state = nextState;
+        state = nextState;
+        listeners.forEach((listener) => {
+          listener(state);
+        });
+      } else {
+        throw new Error(`Invalid event "${event}" for state "${state}"`);
       }
     },
 
-    get state() {
-      return machine.state;
+    start() {
+      listeners.forEach((listener) => {
+        listener(state);
+      });
     },
 
-    subscribe(listener: (s: State) => void) {
-      const unsubscribe = effect(() => {
-        listener(machine.state);
-      });
+    get state() {
+      return state;
+    },
 
-      listeners.set(listener, unsubscribe);
+    subscribe(listener: (state: string) => void) {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }
+
+export type MachineActor = ReturnType<typeof createActor>;

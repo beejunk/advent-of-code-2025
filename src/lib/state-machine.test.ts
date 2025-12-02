@@ -1,34 +1,39 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createMachine, createActor } from "./state-machine.ts";
+import { createActor, type MachineDefinition } from "./state-machine.ts";
 
-function createStopLightMachine() {
-  return createMachine({
-    initialState: "green",
-    states: {
-      green: {
-        on: {
-          change: "yellow",
-        },
-      },
-
-      red: {
-        on: {
-          change: "green",
-        },
-      },
-
-      yellow: {
-        on: {
-          change: "red",
-        },
+const stopLightMachine: MachineDefinition = {
+  initialState: "green",
+  states: {
+    green: {
+      on: {
+        change: "yellow",
+        disable: "disabled",
       },
     },
-  });
-}
+
+    red: {
+      on: {
+        change: "green",
+        disable: "disabled",
+      },
+    },
+
+    yellow: {
+      on: {
+        change: "red",
+        disable: "disabled",
+      },
+    },
+
+    disabled: {
+      final: true,
+    },
+  },
+};
 
 function createStopLightActor() {
-  return createActor(createStopLightMachine());
+  return createActor(stopLightMachine);
 }
 
 test("should have correct initial state", () => {
@@ -45,43 +50,55 @@ test("should change to next light", () => {
   assert.equal(stoplightActor.state, "yellow");
 });
 
-test("subscription should receive initial state", (_, done) => {
+test("should cycle through all lights", async () => {
   const stoplightActor = createStopLightActor();
 
-  stoplightActor.subscribe((state) => {
-    if (state === "green") {
-      done();
-    }
+  while (stoplightActor.state !== "red") {
+    stoplightActor.send("change");
+  }
+
+  assert.equal(stoplightActor.state, "red");
+});
+
+test("should not transition to a new state of in a final state", () => {
+  const stoplightActor = createStopLightActor();
+
+  stoplightActor.send("disable");
+  stoplightActor.send("change");
+
+  assert.ok(stoplightActor.done);
+  assert.equal(stoplightActor.state, "disabled");
+});
+
+test("should throw if event is invalid", () => {
+  const stoplightActor = createStopLightActor();
+
+  assert.throws(() => {
+    stoplightActor.send("invalid_event");
   });
 });
 
-test("subscription should receive updated state", (_, done) => {
+test("should subscribe to state changes", (_, done) => {
   const stoplightActor = createStopLightActor();
 
   stoplightActor.subscribe((state) => {
-    if (state === "yellow") {
-      done();
-    }
+    assert.equal(state, "yellow");
+    done();
   });
 
   stoplightActor.send("change");
 });
 
-test("should cycle through all lights", async () => {
+test("should unsubscribe from state changes", () => {
   const stoplightActor = createStopLightActor();
 
-  const waitForRed = () =>
-    new Promise((resolve) => {
-      stoplightActor.subscribe((state) => {
-        if (state !== "red") {
-          stoplightActor.send("change");
-        } else {
-          resolve(state);
-        }
-      });
-    });
+  const unsubscribe = stoplightActor.subscribe(() => {
+    assert.fail("Subscription callback should not have executed.");
+  });
 
-  const finalState = await waitForRed();
+  unsubscribe();
 
-  assert.equal(finalState, "red");
+  stoplightActor.send("change");
+
+  assert.equal(stoplightActor.state, "yellow");
 });
